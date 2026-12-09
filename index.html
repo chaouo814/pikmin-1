@@ -29,6 +29,8 @@ button,select,input,textarea{font:inherit;color:var(--ink)}
 .chip.on{border-color:var(--ink);font-weight:600}
 .dot{width:12px;height:12px;border-radius:50%;background:var(--c);box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:20px 6px}
+.grp{background:var(--card);border-radius:18px;padding:12px 6px 16px;margin-bottom:12px}
+.grp h3{margin:0 0 8px 10px;font-size:.92rem}
 .cell{background:none;border:0;padding:0;text-align:center;cursor:default}
 .top{font-size:.72rem;color:var(--sub);height:1.1em}
 .ball{position:relative;width:min(100%,86px);aspect-ratio:1;margin:4px auto 6px;border-radius:50%;background:radial-gradient(circle at 35% 28%,#fff,#e9e9ee 72%);box-shadow:inset 0 0 0 1px rgba(0,0,0,.06),0 5px 12px rgba(0,0,0,.07)}
@@ -76,7 +78,7 @@ dialog textarea{height:150px}
   <button class="btn" id="batchBtn">批次貼上</button>
 </div>
 
-<div class="grid" id="grid"></div>
+<div id="grid"></div>
 <p class="foot">精華＋花瓣低於 <span id="th"></span> 以紅字提醒<br>最後異動：<span id="upd">－</span></p>
 </main>
 
@@ -129,12 +131,41 @@ async function post(body){
   return r.json();
 }
 
+const COLS = ["白","黃","紅","藍"];
+const hasColor = n => /^[白黃紅藍]色/.test(n);
+
+function cellHTML(r, label){
+  const low = r.essence + r.petal < LOW;
+  return `<button class="cell ${low?"low":""}" data-i="${r.i}" style="--c:${colorOf(r.name)}">
+    <div class="top">${r.petal ? "🌸 "+r.petal.toLocaleString() : ""}</div>
+    <div class="ball"><i></i><span class="badge">${r.essence.toLocaleString()}</span></div>
+    <div class="name">${label}</div></button>`;
+}
+
+// 依花種分組，組內固定 白黃紅藍 順序
+function makeGroups(list, k){
+  const species = new Set(rows.filter(r => hasColor(r.name)).map(r => r.name.slice(2)));
+  const map = new Map();
+  list.forEach(r => {
+    let s, c = null;
+    if(hasColor(r.name)){ s = r.name.slice(2); c = r.name[0]; }
+    else if(species.has(r.name)){ s = r.name; c = "紅"; }
+    else s = "其他";
+    if(!map.has(s)) map.set(s, {s, items:[], others:[], all:[]});
+    const g = map.get(s); g.all.push(r);
+    if(c) g.items[COLS.indexOf(c)] = r; else g.others.push(r);
+  });
+  let gs = [...map.values()];
+  const other = gs.filter(g => g.s === "其他"); gs = gs.filter(g => g.s !== "其他");
+  if(k) gs.sort((a,b) => Math.min(...a.all.map(k)) - Math.min(...b.all.map(k)));
+  return gs.concat(other);
+}
+
 function render(){
   document.querySelectorAll(".chip").forEach(b => b.classList.toggle("on", b.dataset.c === color));
   const kw = $("q").value.trim(), s = $("sort").value;
-  let list = rows.map((r,i)=>({...r,i})).filter(r => r.name.includes(kw) && (color==="全部" || r.name.startsWith(color)));
   const k = {eAsc:r=>r.essence, eDesc:r=>-r.essence, pAsc:r=>r.petal, pDesc:r=>-r.petal}[s];
-  if(k) list.sort((a,b)=>k(a)-k(b));
+  let list = rows.map((r,i)=>({...r,i})).filter(r => r.name.includes(kw));
 
   const E = rows.reduce((a,r)=>a+r.essence,0), P = rows.reduce((a,r)=>a+r.petal,0);
   const low = rows.filter(r=>r.essence+r.petal<LOW).length;
@@ -143,13 +174,18 @@ function render(){
   const ts = rows.map(r=>r.updated).filter(Boolean).sort().pop();
   $("upd").textContent = ts ? new Date(ts).toLocaleString() : "－";
 
-  $("grid").innerHTML = list.map(r => {
-    const low = r.essence + r.petal < LOW;
-    return `<button class="cell ${low?"low":""}" data-i="${r.i}" style="--c:${colorOf(r.name)}">
-      <div class="top">${r.petal ? "🌸 "+r.petal.toLocaleString() : ""}</div>
-      <div class="ball"><i></i><span class="badge">${r.essence.toLocaleString()}</span></div>
-      <div class="name">${r.name}</div></button>`;
-  }).join("") || '<p style="grid-column:1/-1;text-align:center;color:var(--sub)">沒有資料</p>';
+  let html;
+  if(color !== "全部"){            // 單一顏色：平鋪 4 欄
+    list = list.filter(r => r.name.startsWith(color));
+    if(k) list.sort((a,b) => k(a) - k(b));
+    html = `<div class="grid">${list.map(r => cellHTML(r, r.name)).join("")}</div>`;
+  }else{                           // 全部：依花種分組
+    html = makeGroups(list, k).map(g => `<section class="grp"><h3>${g.s}</h3><div class="grid">`
+      + (g.s === "其他" ? "" : [0,1,2,3].map(i => g.items[i] ? cellHTML(g.items[i], COLS[i]+"色") : "<div></div>").join(""))
+      + g.others.map(r => cellHTML(r, r.name)).join("")
+      + `</div></section>`).join("");
+  }
+  $("grid").innerHTML = list.length ? html : '<p style="text-align:center;color:var(--sub)">沒有資料</p>';
 }
 
 document.addEventListener("click", async e => {
